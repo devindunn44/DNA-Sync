@@ -1,0 +1,6 @@
+{
+  "name": "SyncSpace",
+  "description": "A shared calendar and task manager designed for partners to stay in sync. Features real-time updates, Google Calendar integration, and shared event planning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validate User Profile
+    function isValidUser(data) {
+      return data.uid == request.auth.uid 
+        && data.email is string
+        && (data.get('displayName', null) == null || data.displayName is string)
+        && (data.get('photoURL', null) == null || data.photoURL is string)
+        && (data.get('shareCode', null) == null || data.shareCode is string)
+        && (data.get('partnershipId', null) == null || data.partnershipId is string)
+        && (data.get('partnerId', null) == null || data.partnerId is string)
+        && (data.get('theme', null) == null || data.theme is string)
+        && (data.get('createdAt', null) == null || data.createdAt is string)
+        && (data.get('updatedAt', null) == null || data.updatedAt is string);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn(); // Allow get for linking
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidUser(incoming()) 
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email;
+    }
+
+    // Validate Partnership
+    function isValidPartnership(data) {
+      return (data.user1 == request.auth.uid || data.user2 == request.auth.uid)
+        && data.status in ['pending', 'active']
+        && (data.get('createdAt', null) == null || data.createdAt is string);
+    }
+
+    match /partnerships/{partnershipId} {
+      allow get: if isSignedIn() && (existing().user1 == request.auth.uid || existing().user2 == request.auth.uid);
+      allow create: if isSignedIn() && isValidPartnership(incoming());
+      allow update: if isSignedIn() && (existing().user1 == request.auth.uid || existing().user2 == request.auth.uid)
+        && isValidPartnership(incoming());
+      allow delete: if false;
+    }
+
+    // Validate Event
+    function isValidEvent(data) {
+      return data.title is string && data.title.size() <= 200
+        && data.date is string && data.date.size() <= 20
+        && data.time is string && data.time.size() <= 10
+        && data.partnershipId is string
+        && data.createdBy == request.auth.uid
+        && (data.get('notes', null) == null || data.notes is string)
+        && (data.get('tag', null) == null || data.tag is string)
+        && (data.get('reminder', null) == null || data.reminder is string)
+        && (data.get('createdAt', null) == null || data.createdAt is string)
+        && (data.get('updatedAt', null) == null || data.updatedAt is string);
+    }
+
+    function isPartnerMember(partnershipId) {
+      return partnershipId == request.auth.uid 
+        || (exists(/databases/$(database)/documents/partnerships/$(partnershipId)) 
+            && (get(/databases/$(database)/documents/partnerships/$(partnershipId)).data.user1 == request.auth.uid 
+                || get(/databases/$(database)/documents/partnerships/$(partnershipId)).data.user2 == request.auth.uid));
+    }
+
+    match /events/{eventId} {
+      allow list: if isSignedIn(); 
+      allow get: if isSignedIn() && isPartnerMember(existing().partnershipId);
+      allow create: if isSignedIn() && isValidEvent(incoming()) && isPartnerMember(incoming().partnershipId);
+      allow update: if isSignedIn() && isPartnerMember(existing().partnershipId) && isValidEvent(incoming());
+      allow delete: if isSignedIn() && isPartnerMember(existing().partnershipId);
+    }
+
+    match /notifications/{notificationId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isOwner(existing().userId);
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid;
+      allow update: if isOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isOwner(existing().userId);
+    }
+  }
+}
